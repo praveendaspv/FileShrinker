@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>File Shrinker – compress to an exact size</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/utif/3.1.0/UTIF.min.js"></script>
+<style>
+:root{--bg:#f3f5f2;--card:#fff;--ink:#16211b;--mute:#5d6b62;--line:#d5dcd6;--acc:#0f6b4f;--acc-ink:#fff;--warn:#a4372b;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#101613;--card:#18211c;--ink:#e8efe9;--mute:#93a397;--line:#2c3a32;--acc:#4fd1a1;--acc-ink:#062117;--warn:#ff8d7d}}
+:root[data-theme="dark"]{--bg:#101613;--card:#18211c;--ink:#e8efe9;--mute:#93a397;--line:#2c3a32;--acc:#4fd1a1;--acc-ink:#062117;--warn:#ff8d7d}
+*{box-sizing:border-box}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Trebuchet MS","Segoe UI",system-ui,sans-serif}
+main{max-width:760px;margin:0 auto;padding:28px 18px 60px}
+h1{font:700 2rem/1.15 Georgia,"Times New Roman",serif;margin:0 0 6px}
+p.sub{color:var(--mute);margin:0 0 22px}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px}
+.row{display:flex;flex-wrap:wrap;gap:14px;align-items:end;margin-bottom:16px}
+label{display:flex;flex-direction:column;gap:5px;font-size:.85rem;color:var(--mute)}
+input,select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:9px 10px;min-width:0}
+input[type=number]{width:120px}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+#drop{border:2px dashed var(--line);border-radius:12px;padding:34px 16px;text-align:center;cursor:pointer;color:var(--mute)}
+#drop.over{border-color:var(--acc);color:var(--ink)}
+#drop b{color:var(--ink)}
+button{font:inherit;font-weight:600;border:0;border-radius:8px;padding:10px 16px;cursor:pointer;background:var(--acc);color:var(--acc-ink)}
+button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}
+button:disabled{opacity:.5;cursor:default}
+#list{margin-top:18px;display:grid;gap:12px}
+.item{display:grid;grid-template-columns:72px 1fr auto;gap:12px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px}
+.item img{width:72px;height:72px;object-fit:cover;border-radius:8px;background:var(--bg)}
+.name{font-weight:600;word-break:break-all}
+.meta{font-size:.85rem;color:var(--mute)}
+.ok{color:var(--acc)}.bad{color:var(--warn)}
+a.dl{display:inline-block;text-decoration:none;background:var(--acc);color:var(--acc-ink);font-weight:600;padding:9px 14px;border-radius:8px}
+@media(max-width:520px){.item{grid-template-columns:56px 1fr}.item img{width:56px;height:56px}.item .act{grid-column:1/-1}}
+</style>
+</head>
+<body>
+<main>
+<h1>File Shrinker</h1>
+<p class="sub">Pick a target size, add your pictures, PDFs or Office files, and get each one back at or just under that size. Everything runs in your browser; nothing is uploaded.</p>
+
+<div class="panel">
+  <div class="row">
+    <label>Target size
+      <span style="display:flex;gap:6px"><input id="size" type="number" min="1" step="any" value="150" inputmode="decimal">
+      <select id="unit"><option value="1000">KB</option><option value="1000000">MB</option></select></span>
+    </label>
+    <label>Output format
+      <select id="fmt"><option value="same">Same as original</option><option value="image/jpeg">JPEG (best for photos)</option><option value="image/webp">WebP (smaller, sharper)</option><option value="image/png">PNG</option><option value="image/bmp">BMP</option><option value="image/tiff">TIFF</option><option value="image/gif">GIF</option><option value="application/pdf">PDF</option><option value="office/docx">Word (.docx)</option><option value="office/pptx">PowerPoint (.pptx)</option><option value="office/xlsx">Excel (.xlsx)</option></select>
+    </label>
+    <button id="all" class="ghost" disabled>Download all (zip)</button>
+  </div>
+  <div id="drop" tabindex="0" role="button" aria-label="Choose files"><b>Drop files here</b> or tap to choose<br><span class="meta">Images, PDF, Word, PowerPoint and Excel files</span></div>
+  <input id="file" type="file" accept="image/*,.tif,.tiff,.pdf,application/pdf,.docx,.pptx,.xlsx,.docm,.pptm,.xlsm,.dotx,.doc,.xls,.ppt" multiple hidden>
+</div>
+<div id="list" aria-live="polite"></div>
+<p class="meta" style="margin-top:22px">Version 12. Every file is kept at least 2 KB, or 5%, under your target. 1 KB = 1,000 bytes.</p>
+</main>
+
+<script>
+const $=id=>document.getElementById(id);
+const drop=$('drop'),fileIn=$('file'),list=$('list'),allBtn=$('all');
+const results=[];
+const fmtSize=b=>b>=1e6?(b/1e6).toFixed(2)+' MB':(b/1000).toFixed(1)+' KB';
+const targetBytes=()=>Math.max(1,parseFloat($('size').value)||0)*parseFloat($('unit').value);
+
+drop.onclick=()=>fileIn.click();
+drop.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();fileIn.click()}};
+fileIn.onchange=()=>{handle([...fileIn.files]);fileIn.value=''};
+['dragenter','dragover'].forEach(t=>drop.addEventListener(t,e=>{e.preventDefault();drop.classList.add('over')}));
+['dragleave','drop'].forEach(t=>drop.addEventListener(t,e=>{e.preventDefault();drop.classList.remove('over')}));
+drop.addEventListener('drop',e=>handle([...e.dataTransfer.files]));
+
+async function decode(file){
+  if(/tiff?$/i.test(file.name)||/tiff/.test(file.type)){
+    if(typeof UTIF==='undefined')throw new Error('TIFF support could not load. Convert to PNG first.');
+    const buf=await file.arrayBuffer();
+    const ifds=UTIF.decode(buf);UTIF.decodeImage(buf,ifds[0]);
+    const rgba=UTIF.toRGBA8(ifds[0]);
+    const c=document.createElement('canvas');c.width=ifds[0].width;c.height=ifds[0].height;
+    c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(rgba),c.width,c.height),0,0);
+    return c;
+  }
+  return await createImageBitmap(file);
+}
+const toBlob=(c,type,q)=>new Promise(r=>c.toBlob(r,type,q));
+function draw(src,scale,type){
+  const c=document.createElement('canvas');
+  c.width=Math.max(1,Math.round(src.width*scale));c.height=Math.max(1,Math.round(src.height*scale));
+  const x=c.getContext('2d');
+  if(type==='image/jpeg'||type==='image/bmp'||type==='image/gif'){x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height)}
+  x.imageSmoothingQuality='high';x.drawImage(src,0,0,c.width,c.height);
+  return c;
+}
+const EXT={'image/jpeg':'jpg','image/webp':'webp','image/png':'png','image/bmp':'bmp','image/tiff':'tif','image/gif':'gif','application/pdf':'pdf','office/docx':'docx','office/pptx':'pptx','office/xlsx':'xlsx'};
+const LOSSY=t=>t==='image/jpeg'||t==='image/webp';
+function sameType(f){const n=f.name.toLowerCase();
+  if(/\.jpe?g$/.test(n)||f.type==='image/jpeg')return'image/jpeg';
+  if(/\.webp$/.test(n)||f.type==='image/webp')return'image/webp';
+  if(/\.bmp$/.test(n)||f.type==='image/bmp')return'image/bmp';
+  if(/\.tiff?$/.test(n)||/tiff/.test(f.type))return'image/tiff';
+  if(/\.gif$/.test(n)||f.type==='image/gif')return'image/gif';
+  return'image/png'}
+function bmp(c){const w=c.width,h=c.height,d=c.getContext('2d').getImageData(0,0,w,h).data,row=(w*3+3)&~3,size=54+row*h,b=new Uint8Array(size),v=new DataView(b.buffer);
+  b[0]=66;b[1]=77;v.setUint32(2,size,true);v.setUint32(10,54,true);v.setUint32(14,40,true);v.setInt32(18,w,true);v.setInt32(22,h,true);v.setUint16(26,1,true);v.setUint16(28,24,true);v.setUint32(34,row*h,true);
+  for(let y=0;y<h;y++){let o=54+(h-1-y)*row;for(let x=0;x<w;x++){const i=(y*w+x)*4;b[o++]=d[i+2];b[o++]=d[i+1];b[o++]=d[i]}}
+  return new Blob([b],{type:'image/bmp'})}
+async function enc(c,type,q){
+  if(type==='image/bmp')return bmp(c);
+  if(type==='image/gif')return gif(c);
+  if(type==='image/tiff'){if(typeof UTIF==='undefined')throw new Error('TIFF output could not load. Choose another format.');
+    const d=c.getContext('2d').getImageData(0,0,c.width,c.height);return new Blob([UTIF.encodeImage(d.data,c.width,c.height)],{type})}
+  return toBlob(c,type,q)}
+
+function gif(c){
+  const w=c.width,h=c.height,d=c.getContext('2d').getImageData(0,0,w,h).data,idx=new Uint8Array(w*h),o=[];
+  for(let i=0;i<w*h;i++)idx[i]=Math.round(d[i*4]/51)*42+Math.round(d[i*4+1]/42.5)*6+Math.round(d[i*4+2]/51);
+  const u16=v=>o.push(v&255,v>>8&255);
+  'GIF89a'.split('').forEach(ch=>o.push(ch.charCodeAt(0)));u16(w);u16(h);o.push(0xF7,0,0);
+  for(let r=0;r<6;r++)for(let g=0;g<7;g++)for(let b=0;b<6;b++)o.push(r*51,Math.round(g*42.5),b*51);
+  for(let i=252;i<256;i++)o.push(0,0,0);
+  o.push(0x2C);u16(0);u16(0);u16(w);u16(h);o.push(0,8);
+  const bytes=[];let cur=0,nb=0,size=9,next=258,tab=new Map();
+  const emit=k=>{cur|=k<<nb;nb+=size;while(nb>=8){bytes.push(cur&255);cur>>>=8;nb-=8}};
+  emit(256);let ib=idx[0];
+  for(let i=1;i<idx.length;i++){
+    const k=idx[i],key=ib<<8|k,hit=tab.get(key);
+    if(hit===undefined){
+      emit(ib);
+      if(next===4096){emit(256);next=258;size=9;tab=new Map()}
+      else{if(next>=(1<<size))size++;tab.set(key,next++)}
+      ib=k;
+    }else ib=hit;
+  }
+  emit(ib);emit(257);if(nb>0)bytes.push(cur&255);
+  for(let i=0;i<bytes.length;i+=255){const n=Math.min(255,bytes.length-i);o.push(n);for(let j=0;j<n;j++)o.push(bytes[i+j])}
+  o.push(0,0x3B);
+  return new Blob([new Uint8Array(o)],{type:'image/gif'});
+}
+function loadScript(u){return new Promise((ok,no)=>{const e=document.createElement('script');e.src=u;e.onload=ok;e.onerror=()=>no(new Error('Could not load the PDF reader. Check your internet connection.'));document.head.appendChild(e)})}
+const PDFJS='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
+async function decodePdf(file){
+  if(!window.pdfjsLib){await loadScript(PDFJS+'pdf.min.js');pdfjsLib.GlobalWorkerOptions.workerSrc=PDFJS+'pdf.worker.min.js'}
+  const doc=await pdfjsLib.getDocument({data:new Uint8Array(await file.arrayBuffer())}).promise;
+  if(doc.numPages>80)throw new Error('This PDF has '+doc.numPages+' pages. The limit is 80 pages.');
+  const pages=[];
+  for(let n=1;n<=doc.numPages;n++){
+    const pg=await doc.getPage(n),v1=pg.getViewport({scale:1}),sc=Math.min(2,2200/Math.max(v1.width,v1.height)),v=pg.getViewport({scale:sc});
+    const c=document.createElement('canvas');c.width=Math.round(v.width);c.height=Math.round(v.height);
+    const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);
+    await pg.render({canvasContext:x,viewport:v}).promise;
+    c.ptW=v1.width;c.ptH=v1.height;pages.push(c);
+  }
+  return pages;
+}
+function scaled(c,f){const n=document.createElement('canvas');n.width=Math.max(1,Math.round(c.width*f));n.height=Math.max(1,Math.round(c.height*f));
+  const x=n.getContext('2d');x.imageSmoothingQuality='high';x.drawImage(c,0,0,n.width,n.height);n.ptW=c.ptW;n.ptH=c.ptH;return n}
+async function buildPdf(bl,cs){
+  const enc=new TextEncoder(),chunks=[],offs=[],n=bl.length;let pos=0;
+  const put=x=>{const u=typeof x==='string'?enc.encode(x):x;chunks.push(u);pos+=u.length};
+  const obj=(k,fn)=>{offs[k]=pos;put(k+' 0 obj\n');fn();put('\nendobj\n')};
+  put('%PDF-1.4\n');
+  obj(1,()=>put('<< /Type /Catalog /Pages 2 0 R >>'));
+  obj(2,()=>put('<< /Type /Pages /Count '+n+' /Kids ['+bl.map((_,i)=>(5+3*i)+' 0 R').join(' ')+'] >>'));
+  for(let i=0;i<n;i++){
+    const img=new Uint8Array(await bl[i].arrayBuffer()),W=cs[i].ptW.toFixed(2),H=cs[i].ptH.toFixed(2),ct='q '+W+' 0 0 '+H+' 0 0 cm /Im0 Do Q';
+    obj(3+3*i,()=>{put('<< /Type /XObject /Subtype /Image /Width '+cs[i].width+' /Height '+cs[i].height+' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length '+img.length+' >>\nstream\n');put(img);put('\nendstream')});
+    obj(4+3*i,()=>put('<< /Length '+ct.length+' >>\nstream\n'+ct+'\nendstream'));
+    obj(5+3*i,()=>put('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 '+W+' '+H+'] /Resources << /XObject << /Im0 '+(3+3*i)+' 0 R >> >> /Contents '+(4+3*i)+' 0 R >>'));
+  }
+  const xs=pos,N=3*n+3;put('xref\n0 '+N+'\n0000000000 65535 f \n');
+  for(let k=1;k<N;k++)put(String(offs[k]).padStart(10,'0')+' 00000 n \n');
+  put('trailer\n<< /Size '+N+' /Root 1 0 R >>\nstartxref\n'+xs+'\n%%EOF');
+  return new Blob(chunks,{type:'application/pdf'});
+}
+
+const NS_R='http://schemas.openxmlformats.org/officeDocument/2006/relationships',NS_A='http://schemas.openxmlformats.org/drawingml/2006/main',NS_P='http://schemas.openxmlformats.org/presentationml/2006/main',NS_W='http://schemas.openxmlformats.org/wordprocessingml/2006/main',NS_S='http://schemas.openxmlformats.org/spreadsheetml/2006/main',CT='application/vnd.openxmlformats-officedocument.';
+const XH='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
+const relsX=a=>XH+'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+a.map(([id,t,tg])=>`<Relationship Id="${id}" Type="${NS_R}/${t}" Target="${tg}"/>`).join('')+'</Relationships>';
+const ctypesX=o=>XH+'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="jpg" ContentType="image/jpeg"/>'+o.map(([p,t])=>`<Override PartName="${p}" ContentType="${CT}${t}"/>`).join('')+'</Types>';
+const PE=(name,d)=>{const u=typeof d==='string'?new TextEncoder().encode(d):d;return{name,method:0,crc:crc32(u),us:u.length,data:u,time:0,date:33}};
+const emu=v=>Math.round(v*12700);
+const pfit=(c,m)=>Math.min(1,m/Math.max(c.ptW,c.ptH));
+const jpgs=bl=>Promise.all(bl.map(async b=>new Uint8Array(await b.arrayBuffer())));
+const media=im=>im.map((d,i)=>PE('MEDIA/image'+(i+1)+'.jpg',d));
+const picXfrm=(x,y,cx,cy)=>`<a:xfrm><a:off x="${x}" y="${y}"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>`;
+async function buildDocx(bl,cs){
+  const im=await jpgs(bl),W=Math.max(...cs.map(c=>c.ptW*pfit(c,1400))),H=Math.max(...cs.map(c=>c.ptH*pfit(c,1400)))+20;
+  const body=cs.map((c,i)=>{const k=pfit(c,1400),cx=emu(c.ptW*k),cy=emu(c.ptH*k);
+    return `<w:p><w:pPr>${i?'<w:pageBreakBefore/>':''}<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${i+1}" name="Picture ${i+1}"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="${i+1}" name="image${i+1}.jpg"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rId${i+1}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr>${picXfrm(0,0,cx,cy)}</pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`}).join('');
+  const doc=XH+`<w:document xmlns:w="${NS_W}" xmlns:r="${NS_R}" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="${NS_A}" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body>${body}<w:sectPr><w:pgSz w:w="${Math.round(W*20)}" w:h="${Math.round(H*20)}"/><w:pgMar w:top="0" w:right="0" w:bottom="0" w:left="0" w:header="0" w:footer="0" w:gutter="0"/></w:sectPr></w:body></w:document>`;
+  return zipRaw([PE('[Content_Types].xml',ctypesX([['/word/document.xml','wordprocessingml.document.main+xml']])),PE('_rels/.rels',relsX([['rId1','officeDocument','word/document.xml']])),PE('word/document.xml',doc),PE('word/_rels/document.xml.rels',relsX(im.map((_,i)=>['rId'+(i+1),'image','media/image'+(i+1)+'.jpg']))),...media(im).map(e=>({...e,name:e.name.replace('MEDIA','word/media')}))]);
+}
+async function buildXlsx(bl,cs){
+  const im=await jpgs(bl);let y=0;
+  const pics=cs.map((c,i)=>{const k=pfit(c,700)*Math.min(1,600/(c.ptW*pfit(c,700))),cx=emu(c.ptW*k),cy=emu(c.ptH*k),py=y;y+=cy+emu(10);
+    return `<xdr:absoluteAnchor><xdr:pos x="0" y="${py}"/><xdr:ext cx="${cx}" cy="${cy}"/><xdr:pic><xdr:nvPicPr><xdr:cNvPr id="${i+2}" name="Picture ${i+1}"/><xdr:cNvPicPr/></xdr:nvPicPr><xdr:blipFill><a:blip xmlns:r="${NS_R}" r:embed="rId${i+1}"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr>${picXfrm(0,0,cx,cy)}</xdr:spPr></xdr:pic><xdr:clientData/></xdr:absoluteAnchor>`}).join('');
+  return zipRaw([PE('[Content_Types].xml',ctypesX([['/xl/workbook.xml','spreadsheetml.sheet.main+xml'],['/xl/worksheets/sheet1.xml','spreadsheetml.worksheet+xml'],['/xl/drawings/drawing1.xml','drawing+xml']])),
+    PE('_rels/.rels',relsX([['rId1','officeDocument','xl/workbook.xml']])),
+    PE('xl/workbook.xml',XH+`<workbook xmlns="${NS_S}" xmlns:r="${NS_R}"><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>`),
+    PE('xl/_rels/workbook.xml.rels',relsX([['rId1','worksheet','worksheets/sheet1.xml']])),
+    PE('xl/worksheets/sheet1.xml',XH+`<worksheet xmlns="${NS_S}" xmlns:r="${NS_R}"><sheetData/><drawing r:id="rId1"/></worksheet>`),
+    PE('xl/worksheets/_rels/sheet1.xml.rels',relsX([['rId1','drawing','../drawings/drawing1.xml']])),
+    PE('xl/drawings/drawing1.xml',XH+`<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="${NS_A}">${pics}</xdr:wsDr>`),
+    PE('xl/drawings/_rels/drawing1.xml.rels',relsX(im.map((_,i)=>['rId'+(i+1),'image','../media/image'+(i+1)+'.jpg']))),
+    ...media(im).map(e=>({...e,name:e.name.replace('MEDIA','xl/media')}))]);
+}
+async function buildPptx(bl,cs){
+  const im=await jpgs(bl),n=im.length,k0=pfit(cs[0],4000),SW=emu(cs[0].ptW*k0),SH=emu(cs[0].ptH*k0);
+  const NSD=`xmlns:a="${NS_A}" xmlns:r="${NS_R}" xmlns:p="${NS_P}"`,tree='<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>';
+  const clr=['dk2:44546A','lt2:E7E6E6','accent1:4472C4','accent2:ED7D31','accent3:A5A5A5','accent4:FFC000','accent5:5B9BD5','accent6:70AD47','hlink:0563C1','folHlink:954F72'].map(x=>{const[a,b]=x.split(':');return`<a:${a}><a:srgbClr val="${b}"/></a:${a}>`}).join('');
+  const fill='<a:solidFill><a:schemeClr val="phClr"/></a:solidFill>',ln='<a:ln w="6350">'+fill+'</a:ln>',font='<a:latin typeface="Calibri"/><a:ea typeface=""/><a:cs typeface=""/>';
+  const theme=XH+`<a:theme xmlns:a="${NS_A}" name="Office"><a:themeElements><a:clrScheme name="Office"><a:dk1><a:srgbClr val="000000"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1>${clr}</a:clrScheme><a:fontScheme name="Office"><a:majorFont>${font}</a:majorFont><a:minorFont>${font}</a:minorFont></a:fontScheme><a:fmtScheme name="Office"><a:fillStyleLst>${fill.repeat(3)}</a:fillStyleLst><a:lnStyleLst>${ln.repeat(3)}</a:lnStyleLst><a:effectStyleLst>${'<a:effectStyle><a:effectLst/></a:effectStyle>'.repeat(3)}</a:effectStyleLst><a:bgFillStyleLst>${fill.repeat(3)}</a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>`;
+  const master=XH+`<p:sldMaster ${NSD}><p:cSld><p:spTree>${tree}</p:spTree></p:cSld><p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/><p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="rId1"/></p:sldLayoutIdLst></p:sldMaster>`;
+  const layout=XH+`<p:sldLayout ${NSD} type="blank" preserve="1"><p:cSld name="Blank"><p:spTree>${tree}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>`;
+  const pres=XH+`<p:presentation ${NSD}><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst><p:sldIdLst>${im.map((_,i)=>`<p:sldId id="${256+i}" r:id="rId${i+3}"/>`).join('')}</p:sldIdLst><p:sldSz cx="${SW}" cy="${SH}"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>`;
+  const slides=cs.map((c,i)=>{const sc=Math.min(SW/emu(c.ptW),SH/emu(c.ptH)),w=Math.round(emu(c.ptW)*sc),h=Math.round(emu(c.ptH)*sc);
+    return XH+`<p:sld ${NSD}><p:cSld><p:spTree>${tree}<p:pic><p:nvPicPr><p:cNvPr id="2" name="Picture"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rId2"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>${picXfrm(Math.round((SW-w)/2),Math.round((SH-h)/2),w,h)}</p:spPr></p:pic></p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>`});
+  return zipRaw([PE('[Content_Types].xml',ctypesX([['/ppt/presentation.xml','presentationml.presentation.main+xml'],['/ppt/slideMasters/slideMaster1.xml','presentationml.slideMaster+xml'],['/ppt/slideLayouts/slideLayout1.xml','presentationml.slideLayout+xml'],['/ppt/theme/theme1.xml','theme+xml'],...im.map((_,i)=>['/ppt/slides/slide'+(i+1)+'.xml','presentationml.slide+xml'])])),
+    PE('_rels/.rels',relsX([['rId1','officeDocument','ppt/presentation.xml']])),
+    PE('ppt/presentation.xml',pres),
+    PE('ppt/_rels/presentation.xml.rels',relsX([['rId1','slideMaster','slideMasters/slideMaster1.xml'],['rId2','theme','theme/theme1.xml'],...im.map((_,i)=>['rId'+(i+3),'slide','slides/slide'+(i+1)+'.xml'])])),
+    PE('ppt/slideMasters/slideMaster1.xml',master),PE('ppt/slideMasters/_rels/slideMaster1.xml.rels',relsX([['rId1','slideLayout','../slideLayouts/slideLayout1.xml'],['rId2','theme','../theme/theme1.xml']])),
+    PE('ppt/slideLayouts/slideLayout1.xml',layout),PE('ppt/slideLayouts/_rels/slideLayout1.xml.rels',relsX([['rId1','slideMaster','../slideMasters/slideMaster1.xml']])),
+    PE('ppt/theme/theme1.xml',theme),
+    ...slides.flatMap((x,i)=>[PE('ppt/slides/slide'+(i+1)+'.xml',x),PE('ppt/slides/_rels/slide'+(i+1)+'.xml.rels',relsX([['rId1','slideLayout','../slideLayouts/slideLayout1.xml'],['rId2','image','../media/image'+(i+1)+'.jpg']]))]),
+    ...media(im).map(e=>({...e,name:e.name.replace('MEDIA','ppt/media')}))]);
+}
+const BUILD={'application/pdf':[buildPdf,700,400],'office/docx':[buildDocx,900,3200],'office/pptx':[buildPptx,1700,8500],'office/xlsx':[buildXlsx,1400,3400]};
+async function shrinkPdf(pages,limit,bd){
+  const [build,per,base]=bd||BUILD['application/pdf'];
+  let f=1;
+  for(let round=0;round<24;round++){
+    const cs=f===1?pages:pages.map(c=>scaled(c,f));
+    const enc=q=>Promise.all(cs.map(c=>toBlob(c,'image/jpeg',q)));
+    const tot=bs=>bs.reduce((a,b)=>a+b.size,0)+per*bs.length+base;
+    let lo=0.05,hi=0.92,fit=null,b=await enc(hi);
+    if(tot(b)<=limit)fit=b;
+    else{b=await enc(lo);if(tot(b)<=limit){fit=b;for(let i=0;i<6;i++){const m=(lo+hi)/2,t=await enc(m);if(tot(t)<=limit){fit=t;lo=m}else hi=m}}}
+    if(fit){
+      const blob=await build(fit,cs);
+      if(blob.size<=limit){
+        const t=document.createElement('canvas'),k=120/Math.max(pages[0].width,pages[0].height);t.width=Math.round(pages[0].width*k);t.height=Math.round(pages[0].height*k);
+        t.getContext('2d').drawImage(pages[0],0,0,t.width,t.height);
+        return{blob,pages:pages.length,scale:f,thumb:t.toDataURL('image/jpeg',0.7)};
+      }
+    }
+    f*=0.75;
+  }
+  return null;
+}
+
+async function readZip(buf){
+  const v=new DataView(buf),u=new Uint8Array(buf);let e=-1;
+  for(let i=buf.byteLength-22;i>=Math.max(0,buf.byteLength-65557);i--)if(v.getUint32(i,true)===0x06054b50){e=i;break}
+  if(e<0)throw new Error('This is not a valid Office file. Old .doc, .xls and .ppt files are not supported.');
+  const n=v.getUint16(e+10,true),dec=new TextDecoder(),out=[];let p=v.getUint32(e+16,true);
+  for(let k=0;k<n;k++){
+    if(v.getUint32(p,true)!==0x02014b50)throw new Error('This file looks damaged.');
+    const method=v.getUint16(p+10,true),cs=v.getUint32(p+20,true),nl=v.getUint16(p+28,true),xl=v.getUint16(p+30,true),cl=v.getUint16(p+32,true),lo=v.getUint32(p+42,true);
+    if(cs===0xFFFFFFFF||lo===0xFFFFFFFF)throw new Error('This file is too large to process here.');
+    const ds=lo+30+v.getUint16(lo+26,true)+v.getUint16(lo+28,true);
+    out.push({name:dec.decode(u.subarray(p+46,p+46+nl)),method,crc:v.getUint32(p+16,true),us:v.getUint32(p+24,true),time:v.getUint16(p+12,true),date:v.getUint16(p+14,true),data:u.subarray(ds,ds+cs)});
+    p+=46+nl+xl+cl;
+  }
+  return out;
+}
+async function inflate(u){return new Uint8Array(await new Response(new Blob([u]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer())}
+function zipRaw(ents){
+  const enc=new TextEncoder(),parts=[],cen=[];let off=0;
+  for(const e of ents){
+    const nm=enc.encode(e.name),h=new DataView(new ArrayBuffer(30));
+    h.setUint32(0,0x04034b50,true);h.setUint16(4,20,true);h.setUint16(6,0x0800,true);h.setUint16(8,e.method,true);h.setUint16(10,e.time,true);h.setUint16(12,e.date,true);
+    h.setUint32(14,e.crc,true);h.setUint32(18,e.data.length,true);h.setUint32(22,e.us,true);h.setUint16(26,nm.length,true);
+    parts.push(h.buffer,nm,e.data);
+    const c=new DataView(new ArrayBuffer(46));
+    c.setUint32(0,0x02014b50,true);c.setUint16(4,20,true);c.setUint16(6,20,true);c.setUint16(8,0x0800,true);c.setUint16(10,e.method,true);c.setUint16(12,e.time,true);c.setUint16(14,e.date,true);
+    c.setUint32(16,e.crc,true);c.setUint32(20,e.data.length,true);c.setUint32(24,e.us,true);c.setUint16(28,nm.length,true);c.setUint32(42,off,true);
+    cen.push(c.buffer,nm);off+=30+nm.length+e.data.length;
+  }
+  const cs=cen.reduce((a,b)=>a+b.byteLength,0),z=new DataView(new ArrayBuffer(22));
+  z.setUint32(0,0x06054b50,true);z.setUint16(8,ents.length,true);z.setUint16(10,ents.length,true);z.setUint32(12,cs,true);z.setUint32(16,off,true);
+  return new Blob([...parts,...cen,z.buffer],{type:'application/octet-stream'});
+}
+const docIcon=x=>'data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="72" height="72"><rect width="72" height="72" rx="10" fill="#0f6b4f"/><text x="36" y="43" font-family="Arial" font-size="18" font-weight="700" fill="#fff" text-anchor="middle">'+x.toUpperCase()+'</text></svg>');
+async function shrinkOffice(file,limit){
+  const ext=file.name.split('.').pop().toLowerCase();
+  if(file.size<=limit)return{blob:file,imgs:0,same:true,thumb:docIcon(ext)};
+  const ents=await readZip(await file.arrayBuffer());
+  const media=[];let fixed=22;
+  for(const e of ents){if(/^(word|ppt|xl)\/media\/[^/]+\.(jpe?g|png)$/i.test(e.name))media.push(e);else fixed+=e.data.length;fixed+=76+e.name.length*2}
+  if(!media.length)throw new Error('This file has no pictures to compress, and its text cannot be shrunk here.');
+  if(fixed>=limit)throw new Error('The text and other content alone take about '+fmtSize(fixed)+'. Pick a larger target.');
+  for(const m of media){
+    m.type=/png$/i.test(m.name)?'image/png':'image/jpeg';
+    m.bmp=await createImageBitmap(new Blob([m.method===0?m.data:await inflate(m.data)],{type:m.type}));
+  }
+  const enc=async(f,q)=>{
+    let tot=fixed;const outs=[];
+    for(const m of media){
+      let b={method:m.method,data:m.data,crc:m.crc,us:m.us};
+      if(!(m.type==='image/png'&&f===1)){
+        const c=document.createElement('canvas');c.width=Math.max(1,Math.round(m.bmp.width*f));c.height=Math.max(1,Math.round(m.bmp.height*f));
+        const x=c.getContext('2d');if(m.type==='image/jpeg'){x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height)}
+        x.imageSmoothingQuality='high';x.drawImage(m.bmp,0,0,c.width,c.height);
+        const bl=await toBlob(c,m.type,q);
+        if(bl.size<m.data.length){const d=new Uint8Array(await bl.arrayBuffer());b={method:0,data:d,crc:undefined,us:d.length}}
+      }
+      tot+=b.data.length;outs.push(b);
+    }
+    return{tot,outs};
+  };
+  let f=1;
+  for(let round=0;round<24;round++){
+    let lo=0.05,hi=0.9,r=await enc(f,hi),fit=null;
+    if(r.tot<=limit)fit=r;
+    else{r=await enc(f,lo);if(r.tot<=limit){fit=r;for(let i=0;i<6;i++){const m=(lo+hi)/2,t=await enc(f,m);if(t.tot<=limit){fit=t;lo=m}else hi=m}}}
+    if(fit){
+      const blob=zipRaw(ents.map(e=>{const i=media.indexOf(e);if(i<0)return e;const b=fit.outs[i];return{...e,method:b.method,data:b.data,us:b.us,crc:b.crc===undefined?crc32(b.data):b.crc}}));
+      if(blob.size<=limit)return{blob,imgs:media.length,scale:f,thumb:docIcon(ext)};
+    }
+    f*=0.75;
+  }
+  return null;
+}
+async function shrink(src,limit,type){
+  if(!LOSSY(type)){
+    const full=draw(src,1,type),fb=await enc(full,type);
+    if(fb.size<=limit)return{blob:fb,w:full.width,h:full.height,scale:1};
+    let lo=0.02,hi=1,best=null;
+    for(let i=0;i<12;i++){const m=(lo+hi)/2,c=draw(src,m,type),bb=await enc(c,type);if(bb.size<=limit){best={blob:bb,w:c.width,h:c.height,scale:m};lo=m}else hi=m}
+    return best;
+  }
+  let scale=1,best=null;
+  for(let round=0;round<24;round++){
+    const c=draw(src,scale,type);
+    let lo=0.05,hi=0.95,fit=null;
+    const top=await toBlob(c,type,hi);
+    if(top.size<=limit)fit=top;
+    else{
+      const low=await toBlob(c,type,lo);
+      if(low.size<=limit){
+        fit=low;
+        for(let i=0;i<7;i++){const m=(lo+hi)/2,b=await toBlob(c,type,m);if(b.size<=limit){fit=b;lo=m}else hi=m}
+      }
+    }
+    if(fit){best={blob:fit,w:c.width,h:c.height,scale};break}
+    scale*=0.75;
+  }
+  return best;
+}
+
+const items=[];let chain=Promise.resolve();
+function handle(files){
+  for(const f of files){
+    const el=document.createElement('div');el.className='item';
+    el.innerHTML='<img alt=""><div><div class="name"></div><div class="meta">Working…</div></div><div class="act"></div>';
+    el.querySelector('.name').textContent=f.name;
+    list.prepend(el);
+    const it={f,el,r:null};items.push(it);chain=chain.then(()=>run(it));
+  }
+}
+let tmr;
+function again(){clearTimeout(tmr);tmr=setTimeout(()=>{items.forEach(it=>{chain=chain.then(()=>run(it))})},700)}
+$('size').addEventListener('input',again);$('unit').addEventListener('change',again);$('fmt').addEventListener('change',again);
+async function run(it){
+  {
+    const f=it.f,el=it.el;
+    if(it.r){const k=results.indexOf(it.r);if(k>-1)results.splice(k,1);URL.revokeObjectURL(it.r.url);it.r=null}
+    const meta=el.querySelector('.meta'),act=el.querySelector('.act'),img=el.querySelector('img');
+    meta.textContent='Working…';act.innerHTML='';
+    try{
+      const isPdf=/\.pdf$/i.test(f.name)||f.type==='application/pdf';let type=$('fmt').value;if(type==='same')type=sameType(f);if(isPdf&&!type.startsWith('office/'))type='application/pdf';const want=targetBytes(),limit=Math.floor(Math.max(want*0.5,Math.min(want*0.95,want-2000))),isOffice=/\.(docx|docm|dotx|pptx|pptm|xlsx|xlsm)$/i.test(f.name),isLegacy=/\.(doc|xls|ppt)$/i.test(f.name),ext=isOffice?f.name.split('.').pop().toLowerCase():(EXT[type]||'jpg');
+      let res;
+      if(isLegacy)throw new Error('Old .doc, .xls and .ppt files cannot be shrunk here. Open the file in Office, use Save As to make a .docx, .xlsx or .pptx, then add it again.');
+      if(isOffice)res=await shrinkOffice(f,limit);
+      else if(type==='application/pdf'&&isPdf&&f.size<=limit)res={blob:f,same:true,scale:1,thumb:docIcon('pdf')};
+      else if(type==='application/pdf'||type.startsWith('office/')){
+        let pages;
+        if(isPdf)pages=await decodePdf(f);
+        else{const src=await decode(f),c=draw(src,1,'image/jpeg');c.ptW=src.width*0.75;c.ptH=src.height*0.75;pages=[c]}
+        res=await shrinkPdf(pages,limit,BUILD[type]);
+      }else{
+        const src=await decode(f);
+        if(type===sameType(f)&&f.size<=limit)res={blob:f,w:src.width,h:src.height,scale:1,same:true};
+        else res=await shrink(src,limit,type);
+      }
+      if(res&&LOSSY(type)&&res.blob.type&&res.blob.type!==type&&!res.same)throw new Error('This browser cannot create '+type.split('/')[1].toUpperCase()+' files. Choose JPEG instead.');
+      if(!res||res.blob.size>want)throw new Error('Could not reach that size. Try a larger target.');
+      const url=URL.createObjectURL(res.blob);img.src=res.thumb||await new Promise(ok=>{const fr=new FileReader();fr.onload=()=>ok(fr.result);fr.onerror=()=>ok('');fr.readAsDataURL(res.blob)});
+      const base=f.name.replace(/\.[^.]+$/,''),out=base+'-'+Math.round(want/1000)+'kb.'+ext;
+      const dims=res.same?' · kept as is, already under the target':res.imgs!==undefined?` · ${res.imgs} picture${res.imgs===1?'':'s'} recompressed${res.scale<1?' · resolution reduced':''}`:res.pages?` · ${res.pages} page${res.pages>1?'s':''}${res.scale<1?' · resolution reduced':''}`:res.scale<1?` · resized to ${res.w}×${res.h}`:` · ${res.w}×${res.h}`;
+      meta.innerHTML=`${fmtSize(f.size)} → <b class="ok">${fmtSize(res.blob.size)}</b> (${res.blob.size.toLocaleString()} bytes, target ${want.toLocaleString()} bytes)${dims}`;
+      
+      const r={name:out,url,blob:res.blob};
+      if(dlApi){act.innerHTML='<button class="dl">Download</button>';act.firstChild.onclick=()=>save(r,meta)}
+      else act.innerHTML=`<a class="dl" href="${url}" download="${out}">Download</a>`;
+      results.push(r);it.r=r;allBtn.disabled=false;
+    }catch(e){meta.innerHTML='<span class="bad"></span>';meta.firstChild.textContent=e.message||'This file could not be read.'}
+  }
+}
+let dlApi=null;
+if(window.claude&&claude.use)claude.use('downloads').then(d=>{dlApi=d}).catch(()=>{});
+async function save(r,meta){
+  try{await dlApi.save({filename:r.name,data:r.blob})}
+  catch(e){
+    if(e&&e.code==='rejected_extension'){try{await dlApi.save({filename:r.name+'.zip',data:await makeZip([r])})}catch(_){}return}
+    if(e&&e.code!=='declined'){const n=document.createElement('div');n.className='meta bad';n.textContent='Could not save: '+(e.message||'try again');meta.parentNode.appendChild(n);setTimeout(()=>n.remove(),5000)}}
+}
+const crcT=(()=>{const t=[];for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
+const crc32=u=>{let c=0xFFFFFFFF;for(let i=0;i<u.length;i++)c=crcT[(c^u[i])&255]^(c>>>8);return(c^0xFFFFFFFF)>>>0};
+async function makeZip(items){
+  const enc=new TextEncoder(),parts=[],cen=[];let off=0;
+  const d=new Date(),time=(d.getHours()<<11)|(d.getMinutes()<<5)|(d.getSeconds()>>1),date=((d.getFullYear()-1980)<<9)|((d.getMonth()+1)<<5)|d.getDate();
+  const used={};
+  for(const it of items){
+    let name=it.name;if(used[it.name]){name=name.replace(/(\.[^.]+)$/,'-'+used[it.name]+'$1')}used[it.name]=(used[it.name]||0)+1;
+    const nm=enc.encode(name),data=new Uint8Array(await it.blob.arrayBuffer()),crc=crc32(data);
+    const h=new DataView(new ArrayBuffer(30));
+    h.setUint32(0,0x04034b50,true);h.setUint16(4,20,true);h.setUint16(6,0x0800,true);h.setUint16(8,0,true);h.setUint16(10,time,true);h.setUint16(12,date,true);
+    h.setUint32(14,crc,true);h.setUint32(18,data.length,true);h.setUint32(22,data.length,true);h.setUint16(26,nm.length,true);h.setUint16(28,0,true);
+    parts.push(h.buffer,nm,data);
+    const c=new DataView(new ArrayBuffer(46));
+    c.setUint32(0,0x02014b50,true);c.setUint16(4,20,true);c.setUint16(6,20,true);c.setUint16(8,0x0800,true);c.setUint16(10,0,true);c.setUint16(12,time,true);c.setUint16(14,date,true);
+    c.setUint32(16,crc,true);c.setUint32(20,data.length,true);c.setUint32(24,data.length,true);c.setUint16(28,nm.length,true);c.setUint32(42,off,true);
+    cen.push(c.buffer,nm);
+    off+=30+nm.length+data.length;
+  }
+  const cs=cen.reduce((a,b)=>a+b.byteLength,0),e=new DataView(new ArrayBuffer(22));
+  e.setUint32(0,0x06054b50,true);e.setUint16(8,items.length,true);e.setUint16(10,items.length,true);e.setUint32(12,cs,true);e.setUint32(16,off,true);
+  return new Blob([...parts,...cen,e.buffer],{type:'application/zip'});
+}
+allBtn.onclick=async()=>{
+  if(!results.length)return;
+  const zip=await makeZip(results);
+  if(dlApi){try{await dlApi.save({filename:'shrunk-images.zip',data:zip})}catch(e){}}
+  else{const a=document.createElement('a');a.href=URL.createObjectURL(zip);a.download='shrunk-images.zip';document.body.appendChild(a);a.click();a.remove()}
+};
+</script>
+</body>
+</html>
